@@ -2,7 +2,7 @@ import time
 import requests
 
 
-def get_cached_response(target, state):
+def get_cached_response(target, state, bar=None):
     from vlsg import fetch, normalize_url
 
     url = normalize_url(target)
@@ -12,27 +12,37 @@ def get_cached_response(target, state):
     cache = state.setdefault("last_resp", {})
     cached = cache.get(url)
     if cached and (time.monotonic() - cached["ts"]) < 15:
+        if bar is not None:
+            bar.done("Cached response")
         return url, cached, None
 
+    if bar is not None:
+        bar.update(25, "Connecting...")
     t0 = time.perf_counter()
     resp = fetch(url, method="GET", allow_redirects=True, timeout=25)
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
+    if bar is not None:
+        bar.update(75, "Parsing headers...")
     entry = {
         "resp": resp,
         "elapsed_ms": elapsed_ms,
         "ts": time.monotonic(),
     }
     cache[url] = entry
+    if bar is not None:
+        bar.done("Headers ready")
     return url, entry, None
 
 
 def run_chk_header(target, state):
-    from vlsg import p_err, p_info, p_out, p_warn
+    from vlsg import make_progress, p_err, p_info, p_out, p_warn
 
+    bar = make_progress()
     try:
-        url, entry, err = get_cached_response(target, state)
+        url, entry, err = get_cached_response(target, state, bar=bar)
         if err:
+            bar.abort()
             p_warn(err)
             return
 
@@ -51,8 +61,11 @@ def run_chk_header(target, state):
         p_out()
 
     except requests.exceptions.Timeout:
+        bar.abort()
         p_err("[ERROR] Connection timed out.")
     except requests.exceptions.ConnectionError:
+        bar.abort()
         p_err("[ERROR] Unable to connect.")
     except Exception as e:
+        bar.abort()
         p_err(f"[ERROR] {e}")
