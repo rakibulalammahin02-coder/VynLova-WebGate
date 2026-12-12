@@ -4,12 +4,12 @@ import requests
 
 
 def run_extract_source(tokens, state):
-    # Expected: extract source <url> [as <name>]
     from vlsg import (
         APP_NAME,
         VERSION,
         decode,
         fetch,
+        make_progress,
         normalize_url,
         p_err,
         p_ok,
@@ -36,12 +36,17 @@ def run_extract_source(tokens, state):
         p_warn("[!] Invalid syntax.")
         return
 
+    bar = make_progress()
     try:
+        bar.update(15, "Connecting...")
         resp = fetch(url)
         resp.raise_for_status()
 
+        bar.update(40, "Reading stream...")
         ctype = resp.headers.get("Content-Type", "")
-        body = read_limited(resp)
+        body = read_limited(resp, bar=bar, start_pct=40, end_pct=85)
+
+        bar.update(92, "Decoding source...")
         source = decode(body, ctype)
 
         meta = {
@@ -58,16 +63,21 @@ def run_extract_source(tokens, state):
         state["meta"] = meta
         state["name"] = target_name
 
+        bar.done("Extracted")
         p_ok(
             f"[OK] Extracted ({resp.status_code}) | "
             f"{len(source.splitlines())} lines | name: {target_name}"
         )
 
     except requests.exceptions.Timeout:
+        bar.abort()
         p_err("[ERROR] Connection timed out.")
     except requests.exceptions.HTTPError as e:
+        bar.abort()
         p_err(f"[ERROR] HTTP Error: {e}")
     except requests.exceptions.ConnectionError:
+        bar.abort()
         p_err("[ERROR] Unable to connect.")
     except Exception as e:
+        bar.abort()
         p_err(f"[ERROR] {e}")
