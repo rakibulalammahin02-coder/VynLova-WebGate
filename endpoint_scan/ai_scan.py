@@ -32,7 +32,16 @@ def find_endpoints_with_ai(base_url, source_text):
 
 
 def run_ai_scan(tokens):
-    from vlsg import decode, fetch, normalize_url, p_err, p_out, p_warn, read_limited
+    from vlsg import (
+        decode,
+        fetch,
+        make_progress,
+        normalize_url,
+        p_err,
+        p_out,
+        p_warn,
+        read_limited,
+    )
 
     if len(tokens) != 3:
         p_warn("[!] Invalid syntax.")
@@ -43,28 +52,40 @@ def run_ai_scan(tokens):
         p_warn("[!] Invalid URL.")
         return
 
+    bar = make_progress()
     try:
+        bar.update(15, "Fetching target...")
         resp = fetch(url)
         resp.raise_for_status()
+
         ctype = resp.headers.get("Content-Type", "")
-        body = read_limited(resp)
+        body = read_limited(resp, bar=bar, start_pct=25, end_pct=55)
+
+        bar.update(65, "Decoding source...")
         source = decode(body, ctype)
 
+        bar.update(80, "AI scanning endpoints...")
         resolved_base = resp.url or url
         ai_out, err = find_endpoints_with_ai(resolved_base, source)
         if err:
+            bar.abort()
             p_warn(f"[!] {err}")
             return
 
+        bar.done("Scan complete")
         p_out()
         p_out(ai_out.strip())
         p_out()
 
     except requests.exceptions.Timeout:
+        bar.abort()
         p_err("[ERROR] Connection timed out.")
     except requests.exceptions.HTTPError as e:
+        bar.abort()
         p_err(f"[ERROR] HTTP Error: {e}")
     except requests.exceptions.ConnectionError:
+        bar.abort()
         p_err("[ERROR] Unable to connect.")
     except Exception as e:
+        bar.abort()
         p_err(f"[ERROR] {e}")
