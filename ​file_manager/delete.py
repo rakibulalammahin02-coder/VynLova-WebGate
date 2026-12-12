@@ -2,7 +2,7 @@ import os
 
 
 def run_delete(tokens):
-    from vlsg import OUT_DIR, list_vault_files, p_err, p_ok, p_warn
+    from vlsg import OUT_DIR, list_vault_files, make_progress, p_err, p_ok, p_warn
 
     if len(tokens) != 2:
         p_warn("[!] Invalid syntax.")
@@ -26,14 +26,24 @@ def run_delete(tokens):
         if not files:
             p_warn("[!] No files to delete.")
             return
+
+        bar = make_progress()
         deleted = 0
-        for name in files:
-            try:
-                os.remove(os.path.join(OUT_DIR, name))
-                deleted += 1
-            except OSError as e:
-                p_err(f"[ERROR] {name}: {e}")
-        p_ok(f"[DELETED] {deleted} file(s)")
+        total = len(files)
+        try:
+            for idx, name in enumerate(files, start=1):
+                try:
+                    os.remove(os.path.join(OUT_DIR, name))
+                    deleted += 1
+                except OSError as e:
+                    p_err(f"[ERROR] {name}: {e}")
+                pct = int((idx / total) * 100)
+                bar.update(pct, f"Deleting ({idx}/{total})")
+            bar.done("Delete complete")
+            p_ok(f"[DELETED] {deleted} file(s)")
+        except Exception as e:
+            bar.abort()
+            p_err(f"[ERROR] {e}")
         return
 
     if arg.isdigit():
@@ -43,10 +53,14 @@ def run_delete(tokens):
             return
         target_name = files[idx - 1]
         target_path = os.path.join(OUT_DIR, target_name)
+        bar = make_progress()
         try:
+            bar.update(50, f"Deleting {target_name}...")
             os.remove(target_path)
+            bar.done("Deleted")
             p_ok(f"[DELETED] {target_name}")
         except OSError as e:
+            bar.abort()
             p_err(f"[ERROR] {e}")
         return
 
@@ -55,8 +69,13 @@ def run_delete(tokens):
     if not os.path.isfile(target_path):
         p_warn(f"[!] File not found: {rel_name}")
         return
+
+    bar = make_progress()
     try:
+        bar.update(50, f"Deleting {rel_name}...")
         os.remove(target_path)
+        bar.done("Deleted")
         p_ok(f"[DELETED] {rel_name}")
     except OSError as e:
+        bar.abort()
         p_err(f"[ERROR] {e}")
