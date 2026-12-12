@@ -10,10 +10,6 @@ import unicodedata
 from urllib.parse import urlparse
 import requests
 
-from meta.about import run_about
-from meta.clear import run_clear
-from meta.exit import run_exit
-
 APP_NAME = "VynLova WebGate"
 DEVELOPED_BY = "VynLova"
 DEVELOPER = "Rakibul Alam Mahin"
@@ -68,6 +64,37 @@ def p_warn(msg):
 
 def p_err(msg):
     p_out(msg, C_RED)
+
+
+def progress(percent, label="", width=20, finish=False):
+    try:
+        from detect.dct_progress import show_progress
+
+        show_progress(percent, label=label, width=width, finish=finish)
+    except ModuleNotFoundError:
+        pass
+
+
+def make_progress(width=20):
+    try:
+        from detect.dct_progress import ProgressTracker
+
+        return ProgressTracker(width=width)
+    except ModuleNotFoundError:
+        class _DummyProgress:
+            def update(self, *a, **kw):
+                pass
+
+            def step(self, *a, **kw):
+                pass
+
+            def done(self, *a, **kw):
+                pass
+
+            def abort(self):
+                pass
+
+        return _DummyProgress()
 
 
 def normalize_url(raw_url):
@@ -140,12 +167,26 @@ def fetch(url, tries=3, method="GET", allow_redirects=True, timeout=25):
     raise last
 
 
-def read_limited(resp):
+def read_limited(resp, bar=None, start_pct=40, end_pct=85):
     buf, total = [], 0
+    try:
+        content_len = int(resp.headers.get("Content-Length", 0))
+    except ValueError:
+        content_len = 0
+
     for chunk in resp.iter_content(65536):
         buf.append(chunk)
         total += len(chunk)
+        if bar is not None:
+            if content_len > 0:
+                ratio = min(1.0, total / content_len)
+            else:
+                ratio = min(1.0, total / (256 * 1024))
+            pct = start_pct + int((end_pct - start_pct) * ratio)
+            bar.update(pct, f"Downloading ({total // 1024} KB)")
         if total >= MAX_BYTES:
+            if bar is not None:
+                bar.abort()
             p_warn(f"[!] {MAX_BYTES // 1048576} MB cap hit, truncated.")
             break
     return b"".join(buf)
@@ -202,12 +243,16 @@ def dispatch_chk(tokens, state):
         p_warn("[!] Invalid syntax.")
         return
 
-    from check.chk_header import run_chk_header
-    from check.chk_security import run_chk_security
-    from check.chk_ssl import run_chk_ssl
-    from check.chk_tls import run_chk_tls
-    from check.chk_link import run_chk_link
-    from check.chk_host import run_chk_host
+    try:
+        from check.chk_header import run_chk_header
+        from check.chk_security import run_chk_security
+        from check.chk_ssl import run_chk_ssl
+        from check.chk_tls import run_chk_tls
+        from check.chk_link import run_chk_link
+        from check.chk_host import run_chk_host
+    except ModuleNotFoundError as exc:
+        p_err(f"[!] Missing check module: {exc.name}")
+        return
 
     handlers = {
         "header": lambda t: run_chk_header(t, state),
@@ -223,7 +268,10 @@ def dispatch_chk(tokens, state):
             p_warn(f"[!] Unknown check: {item}")
             return
 
-    for item in checks:
+    total_checks = len(checks)
+    for idx, item in enumerate(checks, start=1):
+        if total_checks > 1:
+            p_info(f"[{idx}/{total_checks}] Running check: {item}")
         handlers[item](target)
 
 
@@ -234,8 +282,21 @@ def prompt_str():
     return "VLWG>>>"
 
 
+def safe_call(fn, *args):
+    try:
+        return fn(*args)
+    except ModuleNotFoundError as exc:
+        p_err(f"[!] Missing module: {exc.name}")
+
+
 def main():
-    run_clear([])
+    try:
+        from meta.clear import run_clear
+
+        safe_call(run_clear, [])
+    except ModuleNotFoundError:
+        pass
+
     state = {
         "source": None,
         "meta": None,
@@ -264,37 +325,50 @@ def main():
         cmd = tokens[0].lower()
 
         if cmd == "exit":
-            run_exit(tokens)
+            from meta.exit import run_exit
+
+            safe_call(run_exit, tokens)
         elif cmd == "clear":
-            run_clear(tokens)
+            from meta.clear import run_clear
+
+            safe_call(run_clear, tokens)
         elif cmd == "about":
-            run_about(tokens)
+            from meta.about import run_about
+
+            safe_call(run_about, tokens)
         elif cmd == "chk":
             dispatch_chk(tokens, state)
         elif cmd == "extract" and len(tokens) >= 2 and tokens[1].lower() == "source":
             from extract.extract_source import run_extract_source
-            run_extract_source(tokens, state)
+
+            safe_call(run_extract_source, tokens, state)
         elif cmd == "save":
             if len(tokens) >= 2 and tokens[1].lower() == "source":
                 from save.save_source import run_save_source
-                run_save_source(tokens, state)
+
+                safe_call(run_save_source, tokens, state)
             elif len(tokens) >= 2 and tokens[1].lower() == "host":
                 from save.save_host import run_save_host
-                run_save_host(tokens, state)
+
+                safe_call(run_save_host, tokens, state)
             else:
                 p_warn("[!] Invalid syntax.")
         elif cmd == "view":
             from file_manager.view import run_view
-            run_view(tokens)
+
+            safe_call(run_view, tokens)
         elif cmd == "delete":
             from file_manager.delete import run_delete
-            run_delete(tokens)
+
+            safe_call(run_delete, tokens)
         elif cmd == "ai" and len(tokens) >= 2 and tokens[1].lower() == "scan":
             from endpoint_scan.ai_scan import run_ai_scan
-            run_ai_scan(tokens)
+
+            safe_call(run_ai_scan, tokens)
         elif cmd == "dct" and len(tokens) >= 2 and tokens[1].lower() == "change":
             from detect.dct_change import run_dct_change
-            run_dct_change(tokens)
+
+            safe_call(run_dct_change, tokens)
         else:
             p_warn("[!] Unknown command.")
 
