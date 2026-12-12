@@ -4,13 +4,18 @@ import ssl
 import time
 
 
-def fetch_ssl_tls_bundle(host, port=443, timeout=12):
+def fetch_ssl_tls_bundle(host, port=443, timeout=12, bar=None):
     ctx = ssl.create_default_context()
     sock = None
     ssock = None
     try:
+        if bar is not None:
+            bar.update(25, "Connecting TLS socket...")
         sock = socket.create_connection((host, port), timeout=timeout)
         peer_ip = sock.getpeername()[0]
+
+        if bar is not None:
+            bar.update(55, "Handshaking certificate...")
         ssock = ctx.wrap_socket(sock, server_hostname=host)
         cert = ssock.getpeercert() or {}
         tls_version = ssock.version() or "N/A"
@@ -27,6 +32,8 @@ def fetch_ssl_tls_bundle(host, port=443, timeout=12):
             except OSError:
                 pass
 
+    if bar is not None:
+        bar.update(80, "Parsing certificate details...")
     subject = {}
     for item in cert.get("subject", ()):
         for k, v in item:
@@ -68,7 +75,7 @@ def fetch_ssl_tls_bundle(host, port=443, timeout=12):
     }
 
 
-def get_cached_ssl_tls(target, state):
+def get_cached_ssl_tls(target, state, bar=None):
     from vlsg import extract_host
 
     host = extract_host(target)
@@ -78,19 +85,25 @@ def get_cached_ssl_tls(target, state):
     cache = state.setdefault("last_ssl", {})
     cached = cache.get(host)
     if cached and (time.monotonic() - cached["ts"]) < 15:
+        if bar is not None:
+            bar.done("Cached SSL/TLS")
         return host, cached["info"], None
 
-    info = fetch_ssl_tls_bundle(host, port=443, timeout=12)
+    info = fetch_ssl_tls_bundle(host, port=443, timeout=12, bar=bar)
     cache[host] = {"info": info, "ts": time.monotonic()}
+    if bar is not None:
+        bar.done("SSL/TLS verified")
     return host, info, None
 
 
 def run_chk_ssl(target, state):
-    from vlsg import p_err, p_info, p_ok, p_out, p_warn
+    from vlsg import make_progress, p_err, p_info, p_ok, p_out, p_warn
 
+    bar = make_progress()
     try:
-        host, info, err = get_cached_ssl_tls(target, state)
+        host, info, err = get_cached_ssl_tls(target, state, bar=bar)
         if err:
+            bar.abort()
             p_warn(err)
             return
 
@@ -111,4 +124,5 @@ def run_chk_ssl(target, state):
         p_out()
 
     except (socket.gaierror, socket.timeout, ssl.SSLError, OSError) as e:
+        bar.abort()
         p_err(f"[ERROR] SSL/TLS check failed: {e}")
