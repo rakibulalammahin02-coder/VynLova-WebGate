@@ -1,3 +1,112 @@
+from datetime import datetime
+import json
+import os
+import socket
+from google import genai
+import requests
+
+
+def get_dns_clues(host):
+    dns_data = {"a": [], "aaaa": [], "ns": [], "cname": []}
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            ip = info[4][0]
+            if ":" in ip and ip not in dns_data["aaaa"]:
+                dns_data["aaaa"].append(ip)
+            elif ":" not in ip and ip not in dns_data["a"]:
+                dns_data["a"].append(ip)
+    except OSError:
+        pass
+
+    try:
+        import dns.resolver  # type: ignore
+
+        for rtype in ("A", "AAAA", "NS", "CNAME"):
+            try:
+                ans = dns.resolver.resolve(host, rtype, lifetime=4.0)
+                vals = [
+                    str(r.target).rstrip(".") if rtype in ("NS", "CNAME") else str(r)
+                    for r in ans
+                ]
+                dns_data[rtype.lower()] = vals
+            except Exception:
+                pass
+    except ImportError:
+        for rtype in ("A", "AAAA", "NS", "CNAME"):
+            try:
+                r = requests.get(
+                    "https://dns.google/resolve",
+                    params={"name": host, "type": rtype},
+                    timeout=6,
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    answers = data.get("Answer") or []
+                    vals = [
+                        str(a.get("data", "")).rstrip(".")
+                        for a in answers
+                        if a.get("data")
+                    ]
+                    if vals:
+                        dns_data[rtype.lower()] = vals
+            except Exception:
+                pass
+
+    return dns_data
+
+
+def get_ip_asn_info(ip_addr):
+    if not ip_addr:
+        return {}
+    try:
+        r = requests.get(f"https://ipwho.is/{ip_addr}", timeout=8)
+        if r.status_code == 200:
+            d = r.json()
+            if d.get("success") is not False:
+                conn = d.get("connection") or {}
+                return {
+                    "ip": ip_addr,
+                    "asn": conn.get("asn") or d.get("asn") or "N/A",
+                    "org": conn.get("org") or d.get("org") or "N/A",
+                    "isp": conn.get("isp") or d.get("isp") or "N/A",
+                    "country": d.get("country") or "N/A",
+                    "city": d.get("city") or "N/A",
+                }
+    except Exception:
+        pass
+    return {"ip": ip_addr}
+
+
+def resolve_hosting_with_ai(host, evidence_bundle):
+    from vlsg import AI_MODEL, fmt_text
+
+    if not os.environ.get("GEMINI_API_KEY"):
+        return None, "GEMINI_API_KEY environment variable not set."
+
+    client = genai.Client()
+    prompt = (
+        f"Domain: {host}\n"
+        "You are analyzing 5 hosting/infrastructure detection signals for this domain:\n"
+        "1) HTTP response headers\n"
+        "2) IP & ASN/ISP/Org details\n"
+        "3) DNS records (A, AAAA, NS, CNAME)\n"
+        "4) SSL certificate issuer/SAN\n"
+        "5) HTML/platform hints\n\n"
+        "Determine the most likely hosting provider, cloud/PaaS platform, or CDN/edge "
+        "infrastructure. If multiple providers appear (e.g. CDN in front of origin/host), "
+        "state the primary/detected hosting clearly and concisely in plain text. "
+        "Do not write '(Detected by AI)' yourself; plain text only.\n\n"
+        f"{json.dumps(evidence_bundle, ensure_ascii=False)}"
+    )
+
+    interaction = client.interactions.create(
+        model=AI_MODEL,
+        input=prompt,
+    )
+    return fmt_text((interaction.output_text or "").strip()), None
+
+
 def run_host_detection(raw_target):
     from vlsg import (
         decode,
@@ -119,6 +228,8 @@ def run_host_detection(raw_target):
         heuristic_candidates.append("Blogger")
     if "shopify" in html_low or "myshopify.com" in cname_str:
         heuristic_candidates.append("Shopify")
+    if "pythonanywhere" in org_val or "pythonanywhere" in cname_str:
+        heuristic_candidates.append("PythonAnywhere")
 
     dedup_candidates = []
     for c in heuristic_candidates:
@@ -170,3 +281,27 @@ def run_host_detection(raw_target):
         "checked_at": datetime.now().isoformat(timespec="seconds"),
     }
     return result, None
+
+
+def display_host_result(res):
+    from vlsg import C_DIM, p_info, p_ok, p_out
+
+    p_out()
+    p_info(f"[HOST] {res['domain']}")
+    p_ok(f"  Result: {res['hosting']}")
+    p_out(f"  IP: {res['ip']} | Org: {res['org']} | ASN: {res['asn']}")
+    p_out(f"  Server: {res['server']} | SSL Issuer: {res['ssl_issuer']}")
+    if res.get("detected_by_ai"):
+        p_out("  (Detected by AI)", C_DIM)
+    p_out()
+
+
+def run_chk_host(target, state):
+    from vlsg import p_warn
+
+    res, err = run_host_detection(target)
+    if err:
+        p_warn(err)
+        return
+    state["last_host"] = res
+    display_host_result(res)
