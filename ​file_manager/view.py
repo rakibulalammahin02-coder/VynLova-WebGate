@@ -2,7 +2,15 @@ import os
 
 
 def run_view(tokens):
-    from vlsg import OUT_DIR, list_vault_files, p_err, p_info, p_out, p_warn
+    from vlsg import (
+        OUT_DIR,
+        list_vault_files,
+        make_progress,
+        p_err,
+        p_info,
+        p_out,
+        p_warn,
+    )
 
     if len(tokens) == 1:
         if not os.path.isdir(OUT_DIR):
@@ -28,10 +36,16 @@ def run_view(tokens):
         if not os.path.isfile(target_path):
             p_warn(f"[!] File not found: {rel_name}")
             return
+
+        bar = make_progress()
         try:
+            bar.update(35, f"Reading {rel_name}...")
             with open(target_path, "r", encoding="utf-8", errors="replace") as f:
-                p_out(f.read())
+                content = f.read()
+            bar.done("File loaded")
+            p_out(content)
         except OSError as e:
+            bar.abort()
             p_err(f"[ERROR] {e}")
         return
 
