@@ -3,12 +3,14 @@ import ssl
 
 
 def run_chk_tls(target, state):
-    from vlsg import p_err, p_info, p_ok, p_out, p_warn
+    from vlsg import make_progress, p_err, p_info, p_ok, p_out, p_warn
     from check.chk_ssl import get_cached_ssl_tls
 
+    bar = make_progress()
     try:
-        host, info, err = get_cached_ssl_tls(target, state)
+        host, info, err = get_cached_ssl_tls(target, state, bar=bar)
         if err:
+            bar.abort()
             p_warn(err)
             return
 
@@ -20,4 +22,5 @@ def run_chk_tls(target, state):
         p_out()
 
     except (socket.gaierror, socket.timeout, ssl.SSLError, OSError) as e:
+        bar.abort()
         p_err(f"[ERROR] SSL/TLS check failed: {e}")
