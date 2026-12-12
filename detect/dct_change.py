@@ -6,12 +6,12 @@ import requests
 
 
 def run_dct_change(tokens):
-    # Expected: dct change <domain/url>
     from vlsg import (
         OUT_DIR,
         decode,
         fetch,
         fmt_text,
+        make_progress,
         normalize_url,
         p_err,
         p_info,
@@ -38,11 +38,15 @@ def run_dct_change(tokens):
     snap_path = os.path.join(snap_dir, f"{base_name}.last.html")
     vault_html = os.path.join(OUT_DIR, f"{base_name}.html")
 
+    bar = make_progress()
     try:
+        bar.update(15, "Fetching live source...")
         resp = fetch(url, method="GET", allow_redirects=True, timeout=25)
         resp.raise_for_status()
         ctype = resp.headers.get("Content-Type", "")
-        body = read_limited(resp)
+        body = read_limited(resp, bar=bar, start_pct=20, end_pct=65)
+
+        bar.update(75, "Computing hash & diff...")
         current_source = decode(body, ctype)
         current_lines = current_source.splitlines()
         current_hash = hashlib.sha256(current_source.encode("utf-8")).hexdigest()[:12]
@@ -53,10 +57,11 @@ def run_dct_change(tokens):
         elif os.path.isfile(vault_html):
             baseline_path = vault_html
 
-        p_out()
         if not baseline_path:
             with open(snap_path, "w", encoding="utf-8") as f:
                 f.write(current_source)
+            bar.done("Baseline saved")
+            p_out()
             p_ok(
                 f"[BASELINE CREATED] {snap_path} "
                 f"(hash: {current_hash}, lines: {len(current_lines)})"
@@ -70,9 +75,8 @@ def run_dct_change(tokens):
         old_lines = old_source.splitlines()
         old_hash = hashlib.sha256(old_source.encode("utf-8")).hexdigest()[:12]
 
-        if old_hash == current_hash:
-            p_info(f"[NO CHANGE] {host} | hash: {current_hash} | lines: {len(current_lines)}")
-        else:
+        diff_lines = []
+        if old_hash != current_hash:
             diff_lines = list(
                 difflib.unified_diff(
                     old_lines,
@@ -82,6 +86,15 @@ def run_dct_change(tokens):
                     lineterm="",
                 )
             )
+
+        with open(snap_path, "w", encoding="utf-8") as f:
+            f.write(current_source)
+
+        bar.done("Comparison complete")
+        p_out()
+        if old_hash == current_hash:
+            p_info(f"[NO CHANGE] {host} | hash: {current_hash} | lines: {len(current_lines)}")
+        else:
             added = sum(
                 1 for l in diff_lines if l.startswith("+") and not l.startswith("+++")
             )
@@ -97,16 +110,18 @@ def run_dct_change(tokens):
             if len(diff_lines) > 80:
                 p_out(f"  ... ({len(diff_lines) - 80} more diff lines omitted)")
 
-        with open(snap_path, "w", encoding="utf-8") as f:
-            f.write(current_source)
         p_ok(f"[SNAPSHOT UPDATED] {snap_path}")
         p_out()
 
     except requests.exceptions.Timeout:
+        bar.abort()
         p_err("[ERROR] Connection timed out.")
     except requests.exceptions.HTTPError as e:
+        bar.abort()
         p_err(f"[ERROR] HTTP Error: {e}")
     except requests.exceptions.ConnectionError:
+        bar.abort()
         p_err("[ERROR] Unable to connect.")
     except Exception as e:
+        bar.abort()
         p_err(f"[ERROR] {e}")
