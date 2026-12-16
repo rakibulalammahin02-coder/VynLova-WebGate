@@ -2,7 +2,7 @@ import os
 
 
 def run_view(tokens):
-    from vlsg import (
+    from vlwg import (
         OUT_DIR,
         list_vault_files,
         make_progress,
