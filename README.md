@@ -33,7 +33,7 @@ Get your own API key from Google AI Studio and save it permanently in Termux:
 (Replace `YOUR_GEMINI_API_KEY` with your actual key. Non-AI commands work without an API key.)
 
 ### 5. Launch VynLova WebGate
-    python3 vlsg.py
+    python3 vlwg.py
 
 ---
 
