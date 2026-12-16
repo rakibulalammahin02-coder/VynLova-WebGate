@@ -3,7 +3,7 @@ import requests
 
 
 def get_cached_response(target, state, bar=None):
-    from vlsg import fetch, normalize_url
+    from vlwg import fetch, normalize_url
 
     url = normalize_url(target)
     if not url:
