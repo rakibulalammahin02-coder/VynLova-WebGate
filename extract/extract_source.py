@@ -4,7 +4,7 @@ import requests
 
 
 def run_extract_source(tokens, state):
-    from vlsg import (
+    from vlwg import (
         APP_NAME,
         VERSION,
         decode,
