@@ -79,7 +79,7 @@ def get_ip_asn_info(ip_addr):
 
 
 def resolve_hosting_with_ai(host, evidence_bundle):
-    from vlsg import AI_MODEL, fmt_text
+    from vlwg import AI_MODEL, fmt_text
 
     if not os.environ.get("GEMINI_API_KEY"):
         return None, "GEMINI_API_KEY environment variable not set."
@@ -108,7 +108,7 @@ def resolve_hosting_with_ai(host, evidence_bundle):
 
 
 def run_host_detection(raw_target):
-    from vlsg import (
+    from vlwg import (
         decode,
         extract_host,
         fetch,
@@ -284,7 +284,7 @@ def run_host_detection(raw_target):
 
 
 def display_host_result(res):
-    from vlsg import C_DIM, p_info, p_ok, p_out
+    from vlwg import C_DIM, p_info, p_ok, p_out
 
     p_out()
     p_info(f"[HOST] {res['domain']}")
@@ -297,7 +297,7 @@ def display_host_result(res):
 
 
 def run_chk_host(target, state):
-    from vlsg import p_warn
+    from vlwg import p_warn
 
     res, err = run_host_detection(target)
     if err:
