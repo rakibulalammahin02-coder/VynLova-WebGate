@@ -1,50 +1,83 @@
+import json
 import os
+import re
+from urllib.parse import urljoin, urlparse
 from google import genai
-import requests
 
 
-def find_endpoints_with_ai(base_url, source_text):
-    from vlsg import AI_MODEL, fmt_text
+def extract_page_signals(html_text, base_url):
+    text = html_text or ""
+    links = []
+    scripts = []
+    forms = []
 
-    if not os.environ.get("GEMINI_API_KEY"):
-        return None, "GEMINI_API_KEY environment variable not set."
+    for m in re.finditer(
+        r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']""", text, re.IGNORECASE
+    ):
+        href = m.group(1).strip()
+        if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            full = urljoin(base_url, href)
+            if full not in links:
+                links.append(full)
 
-    client = genai.Client()
-    prompt = (
-        f"Target / Base URL: {base_url}\n"
-        "Analyze this source code (HTML, CSS, or JS) and find every URL, file path, "
-        "asset, API route, form action, fetch/XHR/AJAX URL, or logic endpoint where data "
-        "comes from (incoming: link, script, style, @import, url(), img, media, "
-        "fetch/GET, websocket/event source) or goes to (outgoing: form action, "
-        "fetch/POST/PUT/PATCH/DELETE, XHR send, sendBeacon, webhook/endpoint).\n"
-        "Resolve relative paths against the Target / Base URL whenever possible.\n"
-        "List each item clearly in plain text with direction [IN] or [OUT] and full URL.\n"
-        "Do not add filler or markdown tables.\n\n"
-        "SOURCE CODE:\n"
-        f"{source_text[:28000]}"
-    )
+    for m in re.finditer(
+        r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""", text, re.IGNORECASE
+    ):
+        src = m.group(1).strip()
+        if src:
+            full = urljoin(base_url, src)
+            if full not in scripts:
+                scripts.append(full)
 
-    interaction = client.interactions.create(
-        model=AI_MODEL,
-        input=prompt,
-    )
-    return fmt_text(interaction.output_text or ""), None
+    for m in re.finditer(
+        r"""<form\b([^>]*)>""", text, re.IGNORECASE
+    ):
+        attrs = m.group(1)
+        act_m = re.search(r"""\baction\s*=\s*["']([^"']*)["']""", attrs, re.IGNORECASE)
+        met_m = re.search(r"""\bmethod\s*=\s*["']([^"']*)["']""", attrs, re.IGNORECASE)
+        forms.append(
+            {
+                "action": urljoin(base_url, act_m.group(1).strip()) if act_m and act_m.group(1).strip() else base_url,
+                "method": (met_m.group(1).strip().upper() if met_m and met_m.group(1).strip() else "GET"),
+            }
+        )
+
+    api_paths = []
+    for m in re.finditer(
+        r"""["'](/api/[A-Za-z0-9_./:-]+|https?://[^"'\s]+/api/[A-Za-z0-9_./:-]+)["']""",
+        text,
+    ):
+        candidate = m.group(1)
+        full = urljoin(base_url, candidate)
+        if full not in api_paths:
+            api_paths.append(full)
+
+    return {
+        "base_url": base_url,
+        "links": links[:60],
+        "scripts": scripts[:40],
+        "forms": forms[:20],
+        "api_hints": api_paths[:40],
+    }
 
 
-def run_ai_scan(tokens):
-    from vlsg import (
+def run_ai_scan(tokens, state):
+    from vlwg import (
+        AI_MODEL,
         decode,
         fetch,
+        fmt_text,
         make_progress,
         normalize_url,
         p_err,
+        p_info,
         p_out,
         p_warn,
         read_limited,
     )
 
-    if len(tokens) != 3:
-        p_warn("[!] Invalid syntax.")
+    if len(tokens) < 3:
+        p_warn("[!] Invalid syntax. Use: endpoint scan <url>")
         return
 
     url = normalize_url(tokens[2])
@@ -52,40 +85,44 @@ def run_ai_scan(tokens):
         p_warn("[!] Invalid URL.")
         return
 
+    if not os.environ.get("GEMINI_API_KEY"):
+        p_warn("[!] GEMINI_API_KEY environment variable not set.")
+        return
+
     bar = make_progress()
     try:
-        bar.update(15, "Fetching target...")
+        bar.update(20, "Fetching target...")
         resp = fetch(url)
         resp.raise_for_status()
-
         ctype = resp.headers.get("Content-Type", "")
-        body = read_limited(resp, bar=bar, start_pct=25, end_pct=55)
+        body = read_limited(resp, bar=bar, start_pct=20, end_pct=55)
+        html_text = decode(body, ctype)
 
-        bar.update(65, "Decoding source...")
-        source = decode(body, ctype)
+        bar.update(65, "Extracting endpoints & signals...")
+        signals = extract_page_signals(html_text, resp.url or url)
+        parsed_host = urlparse(resp.url or url).netloc
 
-        bar.update(80, "AI scanning endpoints...")
-        resolved_base = resp.url or url
-        ai_out, err = find_endpoints_with_ai(resolved_base, source)
-        if err:
-            bar.abort()
-            p_warn(f"[!] {err}")
-            return
+        bar.update(82, "Running AI endpoint analysis...")
+        client = genai.Client()
+        prompt = (
+            f"Target: {resp.url or url} (Host: {parsed_host})\n"
+            "Analyze the extracted links, scripts, forms, and API hints from this page.\n"
+            "List notable endpoints/routes/API paths, categorize them concisely, and note "
+            "any observable client-side exposure or structure observations in plain text.\n\n"
+            f"{json.dumps(signals, ensure_ascii=False)}"
+        )
+        interaction = client.interactions.create(
+            model=AI_MODEL,
+            input=prompt,
+        )
+        result_text = fmt_text((interaction.output_text or "").strip())
 
-        bar.done("Scan complete")
+        bar.done("AI scan complete")
         p_out()
-        p_out(ai_out.strip())
+        p_info(f"[ENDPOINT AI SCAN] {resp.url or url}")
+        p_out(result_text or "[!] Empty response from AI.")
         p_out()
 
-    except requests.exceptions.Timeout:
-        bar.abort()
-        p_err("[ERROR] Connection timed out.")
-    except requests.exceptions.HTTPError as e:
-        bar.abort()
-        p_err(f"[ERROR] HTTP Error: {e}")
-    except requests.exceptions.ConnectionError:
-        bar.abort()
-        p_err("[ERROR] Unable to connect.")
     except Exception as e:
         bar.abort()
         p_err(f"[ERROR] {e}")
