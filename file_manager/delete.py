@@ -2,7 +2,7 @@ import os
 
 
 def run_delete(tokens):
-    from vlsg import OUT_DIR, list_vault_files, make_progress, p_err, p_ok, p_warn
+    from vlwg import OUT_DIR, list_vault_files, make_progress, p_err, p_ok, p_warn
 
     if len(tokens) != 2:
         p_warn("[!] Invalid syntax.")
