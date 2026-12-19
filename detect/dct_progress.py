@@ -3,7 +3,7 @@ import time
 
 
 def show_progress(percent, label="", width=20, finish=False):
-    from vlsg import C_CYAN, C_DIM, C_GREEN, C_RESET, USE_COLOR, fmt_text
+    from vlwg import C_CYAN, C_DIM, C_GREEN, C_RESET, USE_COLOR, fmt_text
 
     pct = max(0, min(100, int(percent)))
     filled = int(round((pct / 100) * width))
